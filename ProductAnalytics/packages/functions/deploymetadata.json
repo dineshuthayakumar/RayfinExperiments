@@ -1,0 +1,38 @@
+{
+  "runtime": "TypeScript",
+  "functionsMetadata": [
+    {
+      "name": "listCoupons",
+      "scriptFile": "src\\function_app.ts",
+      "bindings": [
+        {
+          "name": "req",
+          "type": "httpTrigger",
+          "direction": "in",
+          "authLevel": "anonymous",
+          "methods": [
+            "post"
+          ],
+          "route": "listCoupons"
+        },
+        {
+          "name": "$return",
+          "type": "http",
+          "direction": "out"
+        }
+      ],
+      "fabricProperties": {
+        "fabricMetadataSchemaVersion": "1.0",
+        "fabricFunctionReturnType": "Promise<ListCouponsResult>",
+        "fabricFunctionParameters": [
+          {
+            "name": "ctx",
+            "dataType": "RayfinContext",
+            "hasDefaultValue": false
+          }
+        ]
+      },
+      "functionCode": "udf.func(\n  'listCoupons',\n  async (ctx: RayfinContext): Promise<ListCouponsResult> => {\n    let clientSecret: string;\n    try {\n      clientSecret = ctx.Secrets.DATAVERSE_CLIENT_SECRET;\n    } catch {\n      return {\n        ok: false,\n        code: 'SECRET_NOT_CONFIGURED',\n        message: 'The Dataverse application credential is not configured.',\n      };\n    }\n\n    let accessToken: string;\n    try {\n      accessToken = await getDataverseAccessToken(clientSecret);\n    } catch (error) {\n      return {\n        ok: false,\n        code: isTimeout(error) ? 'PROVIDER_TIMEOUT' : 'AUTHENTICATION_FAILED',\n        message: isTimeout(error)\n          ? 'Authenticating with Dataverse timed out.'\n          : 'Authenticating with Dataverse failed.',\n      };\n    }\n\n    const query = new URLSearchParams({\n      $select: 'duit_couponid,duit_couponcode,duit_validon',\n      $orderby: 'duit_couponcode asc',\n    });\n    const listUrl = `${DATAVERSE_ENVIRONMENT_URL}/api/data/${DATAVERSE_API_VERSION}/${DATAVERSE_COUPON_ENTITY_SET}?${query.toString()}`;\n\n    let response: Response;\n    try {\n      response = await fetchWithTimeout(\n        listUrl,\n        {\n          method: 'GET',\n          headers: {\n            Authorization: `Bearer ${accessToken}`,\n            Accept: 'application/json',\n            'OData-MaxVersion': '4.0',\n            'OData-Version': '4.0',\n          },\n        },\n        DATAVERSE_REQUEST_TIMEOUT_MS\n      );\n    } catch (error) {\n      return {\n        ok: false,\n        code: isTimeout(error) ? 'PROVIDER_TIMEOUT' : 'PROVIDER_REJECTED',\n        message: isTimeout(error)\n          ? 'Reading coupons from Dataverse timed out.'\n          : 'Reading coupons from Dataverse failed.',\n      };\n    }\n\n    if (!response.ok) {\n      return {\n        ok: false,\n        code: 'PROVIDER_REJECTED',\n        message: `Dataverse rejected the coupon list request (status ${response.status}).`,\n      };\n    }\n\n    const payload = (await response.json()) as { value?: DataverseCouponRow[] };\n    const coupons: Coupon[] = (payload.value ?? []).map((row) => ({\n      id: row.duit_couponid,\n      code: row.duit_couponcode,\n      validOn: row.duit_validon ?? null,\n    }));\n\n    return { ok: true, coupons };\n  },\n  []\n)"
+    }
+  ]
+}

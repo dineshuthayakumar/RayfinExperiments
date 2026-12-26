@@ -5,12 +5,13 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
-import { render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, it, expect, vi } from 'vitest';
 
 import App from '@/App';
 
 const executePaginated = vi.fn();
+const listCoupons = vi.fn();
 
 vi.mock('@/lib/rayfin-client', () => {
   const builder = {
@@ -22,6 +23,7 @@ vi.mock('@/lib/rayfin-client', () => {
   return {
     getRayfinClient: async () => ({
       connectors: { productlakehouse: { Product: { select: () => builder } } },
+      functions: { listCoupons: { invoke: () => listCoupons() } },
     }),
   };
 });
@@ -35,6 +37,7 @@ const rows = [
 describe('App', () => {
   beforeEach(() => {
     executePaginated.mockReset();
+    listCoupons.mockReset();
   });
 
   it('renders Product rows from ProductLakehouse', async () => {
@@ -56,6 +59,42 @@ describe('App', () => {
     render(<App />);
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Forbidden');
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeVisible();
+  });
+
+  it('renders Coupon rows from Dataverse after switching tabs', async () => {
+    executePaginated.mockResolvedValue({ items: rows, hasNextPage: false });
+    listCoupons.mockResolvedValue({
+      ok: true,
+      coupons: [
+        { id: 'c1', code: 'SAVE10', validOn: '2026-01-01T00:00:00Z' },
+        { id: 'c2', code: 'WELCOME', validOn: null },
+      ],
+    });
+    render(<App />);
+
+    await act(async () => fireEvent.click(screen.getByRole('tab', { name: 'Coupons' })));
+
+    expect(screen.getByRole('heading', { name: 'Coupons' })).toBeVisible();
+    expect(await screen.findByText('SAVE10')).toBeVisible();
+    expect(screen.getByText('WELCOME')).toBeVisible();
+    expect(screen.getByText('—')).toBeVisible();
+  });
+
+  it('surfaces a bounded Dataverse failure as a retryable error', async () => {
+    executePaginated.mockResolvedValue({ items: rows, hasNextPage: false });
+    listCoupons.mockResolvedValue({
+      ok: false,
+      code: 'SECRET_NOT_CONFIGURED',
+      message: 'ignored provider detail',
+    });
+    render(<App />);
+
+    await act(async () => fireEvent.click(screen.getByRole('tab', { name: 'Coupons' })));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      "The Dataverse connection isn't configured yet."
+    );
     expect(screen.getByRole('button', { name: 'Try again' })).toBeVisible();
   });
 });
